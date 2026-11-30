@@ -34,7 +34,7 @@
     { t: 'World models for computer-use agents', o: 'George Washington University', s: '2026-04', e: '2026-09', f: 'ml', href: '#futures', d: 'Apr – Sep 2026' },
     { t: 'CubeSat formation control', o: 'First author, AAS/AIAA 2026', s: '2026-02', e: '2026-05', f: 'aero', href: '#cubesat', d: 'Feb – May 2026' },
     { t: 'Masked diffusion models', o: 'Yale University', s: '2026-01', e: '2026-07', f: 'ml', href: '#masked-diffusion', d: 'Jan – Jul 2026' },
-    { t: 'Magnon dynamics in 2D magnets', o: 'UC San Diego', s: '2026-01', e: '2026-07', f: 'phys', href: '#magnons', d: 'Jan – Jul 2026' },
+    { t: 'Magnon dynamics in 2D magnets', o: 'UC Santa Barbara', s: '2026-01', e: '2026-07', f: 'phys', href: '#magnons', d: 'Jan – Jul 2026' },
     { t: 'MonoScan, 2D materials software', o: 'University of Notre Dame', s: '2026-01', e: '2026-04', f: 'phys', href: '#monoscan', d: 'Jan – Apr 2026' },
     { t: 'Spintronic reservoir computing', o: 'Independent, county science fair winner', s: '2025-07', e: '2026-03', f: 'phys', href: '#reservoir', d: 'Jul 2025 – Mar 2026' },
     { t: 'Task matrices', o: 'Algoverse AI Research, NeurIPS 2025 workshop', s: '2025-05', e: '2025-08', f: 'ml', href: '#task-matrices', d: 'May – Aug 2025' },
