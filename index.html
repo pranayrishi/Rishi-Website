@@ -461,6 +461,24 @@
     </div>
   </section>
 
+  <!-- ================= NIGHT ================= -->
+  <section class="night" id="halloween" data-nav="building" aria-labelledby="night-title">
+    <div class="night-view" id="night-view">
+      <img class="night-img" src="assets/img/halloween.jpg" width="1920" height="1440" alt="Rishi at night in a light grey suit, blue shirt and tie, wearing a white costume helmet, with streetlights glowing behind him." loading="lazy" decoding="async">
+      <canvas class="night-gl" aria-hidden="true"></canvas>
+    </div>
+    <div class="night-panel">
+      <div class="night-copy">
+        <h2 class="night-k" id="night-title">Halloween, 2026</h2>
+        <p class="night-say">Suit and tie, with one small change to the dress code.</p>
+      </div>
+      <div class="night-ui">
+        <button type="button" class="night-btn" id="night-btn" aria-pressed="false">Lights on</button>
+        <p class="night-hint" id="night-hint">Move your cursor to shine the light.</p>
+      </div>
+    </div>
+  </section>
+
   <!-- ================= BUILDING ================= -->
   <section class="section wrap" id="building" data-nav="building" style="padding-top:clamp(56px,7vw,120px)">
     <h2 class="mask-h">Building</h2>
@@ -578,6 +596,42 @@
           <li><b>School honors</b><span>Computer Science Award, Automation and Robotics Awards, Honour’s List, President’s Award List</span></li>
           <li><b>CALICO</b><span>Competed at UC Berkeley’s programming contest</span></li>
         </ul>
+      </div>
+    </div>
+    <div class="hack-stage" id="hack-stage">
+      <div class="hs-copy">
+        <h3 class="hs-h">Viking Hacks</h3>
+        <p class="hs-p">Won the SFBU Innovatively Inclusive Award, one of my five hackathon wins.</p>
+        <p class="hs-hint" id="hs-hint">Drag the badge to swing it. Click it to turn it over.</p>
+      </div>
+      <div class="hs-hang" id="hs-hang">
+        <canvas class="hs-strap" aria-hidden="true"></canvas>
+        <div class="badge" id="badge" role="button" tabindex="0" aria-pressed="false" aria-label="Viking Hacks winner badge. Press to turn it over.">
+          <span class="b-clip" aria-hidden="true"></span>
+          <div class="badge-in">
+            <div class="bf front">
+              <span class="b-slot" aria-hidden="true"></span>
+              <div class="b-photo"><img src="assets/img/viking-hacks.jpg" width="720" height="615" alt="Rishi at his laptop during Viking Hacks." loading="lazy" decoding="async" draggable="false"></div>
+              <div class="b-meta">
+                <p class="b-name">Rishi Nalem</p>
+                <p class="b-role">Hacker</p>
+                <p class="b-ev">Viking Hacks</p>
+              </div>
+              <span class="b-stamp">Winner</span>
+              <span class="b-glare" aria-hidden="true"></span>
+            </div>
+            <div class="bf back" aria-hidden="true">
+              <span class="b-slot"></span>
+              <p class="b-k">Award</p>
+              <p class="b-award">SFBU Innovatively Inclusive Award</p>
+              <p class="b-k">Hackathon record</p>
+              <div class="b-dots"></div>
+              <p class="b-rec"><b>5 wins</b> in 20 events</p>
+              <p class="b-ev b-foot">Viking Hacks</p>
+              <span class="b-glare"></span>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
     <div class="edu">
@@ -739,6 +793,8 @@
 <script src="assets/cat.js"></script>
 <script src="assets/figs.js"></script>
 <script src="assets/offline.js"></script>
+<script src="assets/badge.js"></script>
+<script src="assets/night.js"></script>
 <script type="module" src="assets/fig6.js"></script>
 <script type="module" src="assets/field.js"></script>
 </body>
