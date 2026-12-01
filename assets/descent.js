@@ -1,14 +1,15 @@
-/* The descent: from low Earth orbit to the page, in one continuous camera move.
-   1. Orbit, 550 km, night over the eastern Pacific. Two 3U CubeSats hold formation in front of
-      the camera (Fig. 6), lit by a sun that has set for the ground below but not for them.
-   2. The camera leaves the formation and dives toward the Bay Area's lights.
-   3. The lights lift off the ground and settle into the points the page opens with, as night
-      turns into the page.
+/* The descent: from low Earth orbit to the page, in one continuous camera move that you steer.
+   1. Orbit, 550 km, night over the eastern Pacific. The loading line becomes the horizon. The sun
+      breaks over the limb and two 3U CubeSats (Fig. 6) slew their panels toward it; sunlight
+      sweeps across the cells as they turn.
+   2. Scroll is the throttle. The camera leaves the formation and dives on the Bay Area through
+      the re-entry glow. Scrolling back rewinds; left alone, it carries on by itself.
+   3. The Bay's city lights lift off like embers and assemble into the name on the page, at its
+      exact size and place. Dawn spreads out from the name and the lit letters cool into the heading.
    Imagery: NASA Blue Marble, Black Marble and cloud mosaics (public domain). City lights are
    placed from Black Marble radiance inside Natural Earth urban areas, freeways and coastline.
-   The atmosphere is single scattering (Rayleigh and Mie) with a thin airglow layer; the moon
-   lights the clouds and lays a glint on the ocean. Time advances in capped steps, so a dropped
-   frame slows the film rather than making it jump. */
+   The atmosphere is single scattering (Rayleigh and Mie) with a thin airglow layer.
+   Optional sound is synthesised in the browser and off unless asked for. */
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -26,7 +27,7 @@ function bail() {
   if (!html.classList.contains('descent')) return;
   html.classList.remove('descent');
   if (window.ScaleNav) window.ScaleNav.intro(false);
-  window.dispatchEvent(new Event('descent:done'));
+  window.dispatchEvent(new CustomEvent('descent:done', { detail: { formed: false } }));
 }
 
 function run() {
@@ -38,19 +39,26 @@ function run() {
   const eio = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
   const eo = (t) => 1 - Math.pow(1 - t, 3);
   const ss = (t) => t * t * t * (t * (t * 6 - 15) + 10);           // smootherstep
+  const sstep = THREE.MathUtils.smoothstep;
   const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
   const ll = (lat, lon, r = 1) => { const la = lat * D2R, ph = (lon + 180) * D2R; return V(-Math.cos(ph) * Math.cos(la) * r, Math.sin(la) * r, Math.sin(ph) * Math.cos(la) * r); };
   const local = (p) => { const U = p.clone().normalize(); const N = V(0, 1, 0).sub(U.clone().multiplyScalar(U.y)).normalize(); return { U, N, E: V().crossVectors(N, U) }; };
   const dirAE = (f, az, el) => f.N.clone().multiplyScalar(Math.cos(el) * Math.cos(az)).addScaledVector(f.E, Math.cos(el) * Math.sin(az)).addScaledVector(f.U, Math.sin(el)).normalize();
   const azTo = (f, p, q) => { const d = q.clone().sub(p); d.addScaledVector(f.U, -d.dot(f.U)); return Math.atan2(d.dot(f.E), d.dot(f.N)); };
+  const slerpDir = (a, b, w) => { const om = Math.acos(clamp(a.dot(b), -1, 1)); if (om < 1e-6) return a.clone(); const s = Math.sin(om); return a.clone().multiplyScalar(Math.sin((1 - w) * om) / s).addScaledVector(b, Math.sin(w * om) / s); };
 
+  const hud = root.querySelector('.ds-hud');
   const ui = {
     place: root.querySelector('.ds-place'), note: root.querySelector('.ds-note'), alt: root.querySelector('.ds-alt b'),
-    bar: root.querySelector('.ds-load-bar i'), skip: root.querySelector('.ds-skip'), sub: root.querySelector('.ds-sub'), name: root.querySelector('.ds-name'),
+    bar: root.querySelector('.ds-load-bar i'), pct: root.querySelector('.ds-load-t'), skip: root.querySelector('.ds-skip'),
+    sub: root.querySelector('.ds-sub'), name: root.querySelector('.ds-name'),
   };
   const W0 = () => window.innerWidth, H0 = () => window.innerHeight;
   const small = Math.min(W0(), H0()) < 600;
   const portrait = W0() < H0() * 0.9;
+  const coarse = window.matchMedia('(pointer: coarse)').matches;
+  const QS = location.search;
+  const FREEZE = (() => { const m = /[?&]descent-t=([\d.]+)/.exec(QS); return m ? parseFloat(m[1]) : null; })();   // testing: hold one moment
 
   const cv = root.querySelector('.ds-gl');
   const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: false, alpha: false, stencil: false, powerPreference: 'high-performance' });
@@ -61,46 +69,48 @@ function run() {
   renderer.toneMappingExposure = 1;
   const PR = renderer.getPixelRatio();
 
-  /* ------------------------------------------------ where everything is */
-  const ALT_A = 550 / RKM, ALT_END = 92 / RKM;
+  /* ------------------------------------------------ where everything is, and when */
+  const ALT_A = 550 / RKM, ALT_END = 62 / RKM;
   const R_ATM = 1.025;
   const BAY = ll(37.62, -122.2), BAY_LOOK = ll(37.74, -122.22);
   const G0 = ll(30.6, -133.2), G1 = ll(36.62, -122.05);           // ground track: eastern Pacific to just south of the Bay
-  const T = { a: 3.9, b: 6.7, morph0: 6.2, morph1: 8.7, fog0: 7.0, fog1: 8.5, end: 9.3 };
+  const T = { rise0: 0.5, rise1: 3.6, slew0: 1.5, slew1: 3.3, hold: 3.8, dive0: 3.8, pitch1: 6.9, morph0: 7.0, formed: 9.3, dawn0: 9.7, dawn1: 11.0, end: 11.25 };
   const FOV = portrait ? 62 : 46;
   const tanHalf = Math.tan((FOV / 2) * D2R);
+  const LIMB = portrait ? 0.42 : 0.34;                                 // where the limb sits in the first shot, in NDC
+  root.style.setProperty('--hz', `${(((1 - (LIMB + 0.022)) / 2) * 100).toFixed(2)}%`);   // the loading line sits on it
 
-  const slerpDir = (a, b, w) => { const om = Math.acos(clamp(a.dot(b), -1, 1)); if (om < 1e-6) return a.clone(); const s = Math.sin(om); return a.clone().multiplyScalar(Math.sin((1 - w) * om) / s).addScaledVector(b, Math.sin(w * om) / s); };
   const g0 = G0.clone().normalize(), g1 = G1.clone().normalize();
   function camPos(t) {
-    const w = 0.16 * (t / T.end) + 0.84 * ss(band(t, T.a - 0.7, T.b + 0.9));
-    const ua = band(t, T.a - 0.5, T.end), drop = 1 - Math.pow(1 - ss(ua), 2.4);
+    const w = 0.12 * (t / T.end) + 0.88 * ss(band(t, T.dive0 - 0.3, T.pitch1 + 0.6));
+    const ua = band(t, T.dive0 - 0.2, T.morph0 + 1.4), drop = 1 - Math.pow(1 - ss(ua), 2.2);
     const alt = Math.exp(lerp(Math.log(ALT_A), Math.log(ALT_END), drop));
     return slerpDir(g0, g1, w).multiplyScalar(1 + alt);
   }
   const tmpM = new THREE.Matrix4();
   const look = (eye, target, up) => new THREE.Quaternion().setFromRotationMatrix(tmpM.lookAt(eye, target, up));
-  // Shot A: level horizon, looking toward the Bay with the limb in the upper third
-  function quatA(p) {
+  function quatA(p) { // level horizon, looking toward the Bay with the limb in the upper third
     const f = local(p), dip = Math.acos(1 / p.length());
-    const above = Math.atan((portrait ? 0.42 : 0.34) * tanHalf);
-    const fwd = dirAE(f, azTo(f, p, BAY) + (portrait ? 4 : 3) * D2R, -dip - above);
+    const fwd = dirAE(f, azTo(f, p, BAY) + (portrait ? 4 : 3) * D2R, -dip - Math.atan(LIMB * tanHalf));
     return look(p, p.clone().add(fwd), f.U);
   }
-  // Shot B: look down at the Bay, north up
-  function quatB(p) { const f = local(p); return look(p, BAY_LOOK, f.U); }
+  function quatB(p) { const f = local(p); return look(p, BAY_LOOK, f.U); }   // looking down at the Bay
 
-  // light: the sun is behind the camera and low (below the ground's horizon, above the orbit's);
-  // the moon is ahead and to the left
-  const PA = camPos(1.2), FA = local(PA), AZA = azTo(FA, PA, BAY);
-  const SUN = dirAE(FA, AZA + 128 * D2R, -11 * D2R);
-  const MOON = dirAE(FA, AZA + 28 * D2R, 38 * D2R);
+  // the sun rises over the limb ahead and to the right (time-lapsed); the moon is high on the left
+  const PA = camPos(1.6), FA = local(PA), AZA = azTo(FA, PA, BAY), DIP = Math.acos(1 / PA.length());
+  const SUN_AZ = AZA + (portrait ? 13 : 24) * D2R;
+  const SUN = V();
+  const sunAt = (t) => SUN.copy(dirAE(FA, SUN_AZ, -DIP + lerp(-1.5, 2.6, eio(band(t, T.rise0, T.rise1))) * D2R));
+  sunAt(0);
+  const MOON = dirAE(FA, AZA - 55 * D2R, 32 * D2R);
 
   /* ------------------------------------------------ textures and data */
   const loader = new THREE.TextureLoader();
   const need = { day: 'assets/img/earth-day.jpg', lights: 'assets/img/earth-lights.jpg', cal: 'assets/img/cal-lights.jpg', clouds: 'assets/img/earth-clouds.jpg', aux: 'assets/img/earth-aux.jpg' };
   const tex = {}; let got = 0, failed = false; const total = Object.keys(need).length + 1;
-  const tick = () => { got++; ui.bar.style.transform = `scaleX(${((got / total) * 0.85).toFixed(3)})`; };
+  const progress = (p) => { ui.bar.style.transform = `scaleX(${(p * 0.22).toFixed(4)})`; if (ui.pct) ui.pct.textContent = `${Math.round(p * 100)}%`; };
+  const tick = () => { got++; progress((got / total) * 0.9); };
+  progress(0);
   Object.entries(need).forEach(([k, url]) => {
     tex[k] = loader.load(url, tick, undefined, () => { failed = true; });
     tex[k].anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
@@ -137,7 +147,7 @@ function run() {
         vec3 col = albedo * sunCol * max(dot(Nb, uSun), 0.) * smoothstep(-.05, .1, muS) * 2.1 * (1. - cl * .5);
         vec3 moonCol = vec3(.62, .74, 1.);
         col += albedo * moonCol * max(dot(Nb, uMoon), 0.) * uMoonI * 2.6 * (1. - cl * .5);
-        vec3 Hs = normalize(uSun + V), Hm = normalize(uMoon + V);
+        vec3 Hs = normalize(uSun + V);
         float fres = .02 + .98 * pow(1. - max(dot(N, V), 0.), 5.);
         col += vec3(1., .92, .8) * pow(max(dot(N, Hs), 0.), 160.) * water * smoothstep(0., .15, muS) * (1.2 + fres * 4.);
         // city lights: the global map, and a sharp regional map for California and Nevada (stored as sqrt)
@@ -171,8 +181,8 @@ function run() {
 
   // single scattering through a thin shell (after O'Neil, GPU Gems 2 ch. 16), coefficients scaled so the
   // vertical optical depth matches Earth's while the shell is thick enough to read at this distance;
-  // plus the green airglow layer, which is what outlines the night limb in photographs from orbit
-  const atmoUniforms = { ...shared, uRa: { value: R_ATM }, uSunI: { value: 20 }, uMoonI: { value: 0.25 }, uGlow: { value: 0.8 } };
+  // plus the green airglow layer, which outlines the night limb in photographs from orbit
+  const atmoUniforms = { ...shared, uRa: { value: R_ATM }, uSunI: { value: 13 }, uMoonI: { value: 0.25 }, uGlow: { value: 0.8 } };
   const atmoFrag = `uniform vec3 uSun, uMoon; uniform float uRa, uSunI, uMoonI, uGlow; varying vec3 vW;
     vec2 hit(vec3 o, vec3 d, float r){ float b = dot(o, d), c = dot(o, o) - r * r, h = b * b - c; if (h < 0.) return vec2(1e9, -1e9); h = sqrt(h); return vec2(-b - h, -b + h); }
     float seg(vec2 iv, float tmax){ return max(0., min(iv.y, tmax) - max(iv.x, 0.)); }
@@ -202,8 +212,7 @@ function run() {
       }
       float mu = dot(d, uSun), mm = dot(d, uMoon);
       vec3 col = uSunI * (sR * BR * phR(mu) + sM * BM * phM(mu)) + uMoonI * (mR * BR * phR(mm) + mM * BM * phM(mm));
-      // airglow, ~90 km: path length through three nested shells
-      float rg = 1. + .0142, w = .0007;
+      float rg = 1. + .0142, w = .0007;                                // airglow, ~90 km: path through three nested shells
       float g = seg(hit(o, d, rg + w), tmax) - seg(hit(o, d, rg - w), tmax);
       g += seg(hit(o, d, rg + w * .5), tmax) - seg(hit(o, d, rg - w * .5), tmax);
       g += seg(hit(o, d, rg + w * .2), tmax) - seg(hit(o, d, rg - w * .2), tmax);
@@ -216,63 +225,82 @@ function run() {
   const atmoOut = mkAtmo(THREE.FrontSide), atmoIn = mkAtmo(THREE.BackSide);  // one draws from outside the shell, the other from within
   atmoOut.renderOrder = atmoIn.renderOrder = 3; bg.add(atmoOut, atmoIn);
 
+  // the sun's disc: a camera-facing quad far away, depth-tested so the limb cuts it off as it rises
+  const sunDisc = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, depthTest: true, blending: THREE.AdditiveBlending, uniforms: { uCol: { value: new THREE.Color() } },
+    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+    fragmentShader: `uniform vec3 uCol; varying vec2 vUv; void main(){ float r = length(vUv - .5) * 2.; float a = smoothstep(.2, .14, r) * 30. + exp(-r * 7.) * 2.5; gl_FragColor = vec4(uCol * a, 1.); }`,
+  }));
+  sunDisc.renderOrder = 5; sunDisc.frustumCulled = false; bg.add(sunDisc);
+
   let stars;
   { // a few thousand stars, brightness skewed so most are faint
-    const n = 4600, pos = new Float32Array(n * 3), col = new Float32Array(n * 3), siz = new Float32Array(n);
+    const n = 4600, pos = new Float32Array(n * 3), col = new Float32Array(n * 3), siz = new Float32Array(n), ph = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       const v = V().randomDirection().multiplyScalar(40); pos.set([v.x, v.y, v.z], i * 3);
-      const m = Math.pow(Math.random(), 7); siz[i] = 0.7 + m * 2.2;
+      const m = Math.pow(Math.random(), 7); siz[i] = 0.7 + m * 2.2; ph[i] = Math.random() * 6.28;
       const k = Math.random(), w = 0.28 + m * 0.9; col.set([w * (0.86 + 0.18 * k), w * 0.93, w * (1.08 - 0.2 * k)], i * 3);
     }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setAttribute('aSize', new THREE.BufferAttribute(siz, 1));
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.setAttribute('aSize', new THREE.BufferAttribute(siz, 1)); g.setAttribute('aPh', new THREE.BufferAttribute(ph, 1));
     stars = new THREE.Points(g, new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, vertexColors: true, uniforms: { uPR: { value: PR }, uVis: { value: 1 } },
-      vertexShader: `attribute float aSize; uniform float uPR; varying vec3 vC; void main(){ vC = color; gl_PointSize = aSize * uPR; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+      transparent: true, depthWrite: false, vertexColors: true, uniforms: { uPR: { value: PR }, uVis: { value: 1 }, uTime: { value: 0 } },
+      vertexShader: `attribute float aSize, aPh; uniform float uPR, uTime; varying vec3 vC; void main(){ vC = color * (.82 + .18 * sin(uTime * 2.3 + aPh * 7.)); gl_PointSize = aSize * uPR; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
       fragmentShader: `uniform float uVis; varying vec3 vC; void main(){ float r = length(gl_PointCoord - .5); if (r > .5) discard; gl_FragColor = vec4(vC, smoothstep(.5, .12, r) * uVis); }`,
     }));
     stars.renderOrder = -1; stars.frustumCulled = false; bg.add(stars);
   }
 
-  /* ------------------------------------------------ city lights, which become the page's points */
+  /* ------------------------------------------------ city lights, which become the name and the page's points */
   const inkScene = new THREE.Scene();
-  let warm = null, ink = null, nPts = 0, nBay = 0;
+  let warm = null, ink = null, nPts = 0;
+  const fogU = { uFog: { value: 0 }, uFogC: { value: new THREE.Vector2(0.5, 0.5) }, uAspect: { value: W0() / H0() } };
+  const FOG_GLSL = `uniform float uFog, uAspect; uniform vec2 uFogC;
+    float fogAt(vec2 uv){ vec2 d = (uv - uFogC) * vec2(uAspect, 1.); float r = length(d) / max(1., uAspect * .85), R = .45; return smoothstep(0., 1., (uFog * (1.3 + R) - r) / R); }`;
   const morphU = { uMorph: { value: 0 }, uTime: { value: 0 }, uPR: { value: PR } };
-  const morphGLSL = `attribute vec3 aTarget; attribute vec3 aSwirl; attribute float aRand; uniform float uMorph, uTime;
+  // roles: 0 = one of the page's points, 1 = part of the name, 2 = fades on the way up
+  const morphGLSL = `attribute vec3 aTarget; attribute vec3 aSwirl; attribute float aRand, aRole; uniform float uMorph, uTime;
     vec3 morphed(out float k){
-      k = clamp(uMorph * 1.45 - aRand * .45, 0., 1.); k = k * k * (3. - 2. * k);
+      k = clamp(uMorph * 1.45 - aRand * .45, 0., 1.); k = k * k * k * (k * (k * 6. - 15.) + 10.);
       vec3 s = (modelViewMatrix * vec4(position, 1.)).xyz;
-      vec3 q = aTarget + aSwirl.z * vec3(sin(uTime * .55 + aRand * 40.), cos(uTime * .47 + aRand * 31.), sin(uTime * .63 + aRand * 17.));
-      vec3 p = mix(s, q, k);
-      p.xy += aSwirl.xy * sin(k * 3.14159) * .2 * (-p.z);                // an arc on the way up, not a straight line
+      vec3 q = aTarget;
+      if (aRole != 1.) q += aSwirl.z * vec3(sin(uTime * .55 + aRand * 40.), cos(uTime * .47 + aRand * 31.), sin(uTime * .63 + aRand * 17.));
+      // an ember's path: lift up and toward the camera, flutter, settle (quadratic Bezier through a raised control point)
+      vec3 L = mix(s, q, .35); L.y += (-L.z) * (.16 + .22 * aRand); L.xy += aSwirl.xy * (-L.z) * .22;
+      vec3 p = (1. - k) * (1. - k) * s + 2. * (1. - k) * k * L + k * k * q;
+      float fl = k * (1. - k);
+      p.xy += vec2(sin(uTime * 2.1 + aRand * 50.), cos(uTime * 1.7 + aRand * 23.)) * fl * (-p.z) * .05;
       return p;
     }`;
   function buildLights() {
-    nBay = pts.nBay; nPts = pts.n; const [la0, la1, lo0, lo1] = pts.box, Q = pts.q, K = 1 / 65535;
+    const nBay = pts.nBay; nPts = pts.n; const [la0, la1, lo0, lo1] = pts.box, Q = pts.q, K = 1 / 65535;
     const surf = new Float32Array(nPts * 3), uv = new Float32Array(nPts * 2), bri = new Float32Array(nPts), white = new Float32Array(nPts);
-    const rnd = new Float32Array(nPts), sel = new Float32Array(nPts), swirl = new Float32Array(nPts * 3), inkCol = new Float32Array(nPts * 3);
+    const rnd = new Float32Array(nPts), swirl = new Float32Array(nPts * 3), inkCol = new Float32Array(nPts * 3);
     const PAL = ['#2B3FE0', '#0F7A84', '#6A44D6', '#1D2330', '#3B8EE0', '#7A88A4'].map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255));
     const INK = [0x1d / 255, 0x23 / 255, 0x30 / 255];
     for (let i = 0; i < nPts; i++) {
       const lat = la0 + Q[i * 4] * K * (la1 - la0), lon = lo0 + Q[i * 4 + 1] * K * (lo1 - lo0);
       const v = ll(lat, lon, 1.00014); surf.set([v.x, v.y, v.z], i * 3);
       uv[i * 2] = (lon + 180) / 360; uv[i * 2 + 1] = (lat + 90) / 180;
-      bri[i] = Q[i * 4 + 2] * K; white[i] = Q[i * 4 + 3] * K; rnd[i] = Math.random(); sel[i] = Math.random();
+      bri[i] = Q[i * 4 + 2] * K; white[i] = Q[i * 4 + 3] * K; rnd[i] = Math.random();
       const a = Math.random() * Math.PI * 2; swirl.set([Math.cos(a), Math.sin(a), 0], i * 3);
       const c = PAL[i % 6]; inkCol.set([0, 1, 2].map((j) => INK[j] + (c[j] - INK[j]) * 0.16), i * 3);
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(surf, 3));
     g.setAttribute('aTarget', new THREE.BufferAttribute(new Float32Array(nPts * 3), 3));
+    g.setAttribute('aRole', new THREE.BufferAttribute(new Float32Array(nPts), 1));
     g.setAttribute('aUv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('aBri', new THREE.BufferAttribute(bri, 1)); g.setAttribute('aWhite', new THREE.BufferAttribute(white, 1));
-    g.setAttribute('aRand', new THREE.BufferAttribute(rnd, 1)); g.setAttribute('aSel', new THREE.BufferAttribute(sel, 1));
+    g.setAttribute('aRand', new THREE.BufferAttribute(rnd, 1));
     g.setAttribute('aSwirl', new THREE.BufferAttribute(swirl, 3)); g.setAttribute('aInk', new THREE.BufferAttribute(inkCol, 3));
     g.boundingSphere = new THREE.Sphere(V(), 2);
+    g.userData.nBay = nBay;
 
     warm = new THREE.Points(g, new THREE.ShaderMaterial({
       // max blending: dense districts glow at the brightness of their brightest lights instead of summing to white
       transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation,
-      uniforms: { ...morphU, uSun: shared.uSun, uClouds: { value: tex.clouds }, uGain: { value: 1.9 }, uFade: { value: 1 } },
-      vertexShader: `${morphGLSL} attribute vec2 aUv; attribute float aBri, aWhite; uniform vec3 uSun; uniform sampler2D uClouds; uniform float uPR, uGain;
+      uniforms: { ...morphU, uSun: shared.uSun, uClouds: { value: tex.clouds }, uGain: { value: 1.3 }, uNameSize: { value: 3 } },
+      vertexShader: `${morphGLSL} attribute vec2 aUv; attribute float aBri, aWhite; uniform vec3 uSun; uniform sampler2D uClouds; uniform float uPR, uGain, uNameSize;
         varying vec3 vC; varying float vS;
         void main(){
           float k; vec3 p = morphed(k);
@@ -280,44 +308,93 @@ function run() {
           float dist = length((modelViewMatrix * vec4(position, 1.)).xyz);
           float night = 1. - smoothstep(-.08, .04, dot(normalize(position), uSun));
           float cloud = texture2D(uClouds, aUv).r;
-          // keep surface brightness constant with distance: far away, many points share a pixel
           float near = min(1., pow(.03 / dist, 1.2));
           float b = aBri * night * (1. - .8 * cloud) * near;
-          vC = mix(vec3(1., .5, .19), vec3(1., .88, .72), aWhite) * uGain * mix(b, .45 + aBri * .4, k);
+          vec3 hue = mix(vec3(1., .5, .19), vec3(1., .88, .72), aWhite);
+          float twinkle = .82 + .18 * sin(uTime * 3.1 + aRand * 60.);
+          float lifted = aRole == 1. ? 1.05 : (aRole == 2. ? (1. - k) * .8 : .55 + aBri * .45);
+          if (aRole == 1.) hue = mix(hue, vec3(1., .78, .5), k);
+          vC = hue * uGain * mix(b, lifted * twinkle, k);
           float sz = clamp(.052 / dist, 1., 3.4) * (.7 + .5 * aBri);
-          gl_PointSize = mix(sz, 2.4 * (.7 + aRand * .6), k) * uPR;
+          float flight = clamp(.0016 / -p.z, 1., 4.);                     // embers grow as they pass close to the lens
+          gl_PointSize = mix(sz, aRole == 1. ? uNameSize : 2.4 * (.7 + aRand * .6), k) * mix(1., flight, k * (1. - k) * 4.) * uPR;
           vS = gl_PointSize;
         }`,
-      fragmentShader: `uniform float uFade; varying vec3 vC; varying float vS;
+      fragmentShader: `varying vec3 vC; varying float vS;
         void main(){ float r = length(gl_PointCoord - .5) * 2.; if (r > 1.) discard;
           float a = vS < 2. ? 1. : exp(-r * r * 3.2);
-          gl_FragColor = vec4(vC * a * uFade, 1.); }`,
+          gl_FragColor = vec4(vC * a, 1.); }`,
     }));
     warm.renderOrder = 4; warm.frustumCulled = false; bg.add(warm);
 
     ink = new THREE.Points(g, new THREE.ShaderMaterial({
       transparent: true, depthTest: false, depthWrite: false,
-      uniforms: { ...morphU, uInk: { value: 0 }, uSel: { value: 0.3 }, uSize: { value: 2.4 }, uDepth: { value: 1 } },
-      vertexShader: `${morphGLSL} attribute vec3 aInk; attribute float aSel; uniform float uInk, uSel, uSize, uPR, uDepth;
-        varying vec3 vC; varying float vA;
+      uniforms: { ...morphU, ...fogU, uSize: { value: 2.4 }, uDepth: { value: 1 }, uNameSize: { value: 3 } },
+      vertexShader: `${morphGLSL} ${FOG_GLSL} attribute vec3 aInk; uniform float uSize, uPR, uDepth, uNameSize;
+        varying vec3 vC; varying float vA; varying float vName;
         void main(){
           float k; vec3 p = morphed(k);
           gl_Position = projectionMatrix * vec4(p, 1.);
-          vC = aInk;
-          vA = (.5 + .42 * aRand) * uInk * step(aSel, uSel) * k * k;
-          gl_PointSize = uSize * uPR * (uDepth / -p.z) * (.7 + aRand * .6);
+          vec2 uv = gl_Position.xy / gl_Position.w * .5 + .5;
+          float f = fogAt(uv);
+          vName = aRole == 1. ? 1. : 0.;
+          vC = aRole == 1. ? vec3(.1137, .1373, .1882) : aInk;            // the name in the page's graphite
+          vA = aRole == 1. ? f * k : (aRole == 0. ? (.5 + .42 * aRand) * f * k * k : 0.);
+          gl_PointSize = (aRole == 1. ? uNameSize : uSize * (uDepth / -p.z) * (.7 + aRand * .6)) * uPR;
         }`,
-      fragmentShader: `varying vec3 vC; varying float vA; void main(){ float r = length(gl_PointCoord - .5); if (r > .5 || vA < .004) discard; gl_FragColor = vec4(vC, smoothstep(.5, .34, r) * vA); }`,
+      fragmentShader: `varying vec3 vC; varying float vA; varying float vName;
+        void main(){ float r = length(gl_PointCoord - .5); if (r > .5 || vA < .004) discard;
+          gl_FragColor = vec4(vC, smoothstep(.5, mix(.34, .42, vName), r) * vA); }`,
     }));
     ink.frustumCulled = false; inkScene.add(ink);
     layoutTargets();
   }
 
-  // the cloud of points the page opens with (assets/field.js): same distribution, same place on screen
+  // Targets, in view space at a fixed depth in front of the camera, so they hold their place on screen:
+  // the name, sampled from the page's own heading, and the cloud the page opens with (assets/field.js)
   const D_INK = 0.0045;
+  let formedOK = false;
+  function sampleName() {
+    const el = document.getElementById('name'); if (!el) return null;
+    const chars = el.querySelectorAll('.ch'); if (!chars.length) return null;
+    const cs = getComputedStyle(el), fs = parseFloat(cs.fontSize);
+    const W = W0(), H = H0(), c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`; x.fillStyle = '#fff'; x.textBaseline = 'alphabetic';
+    let minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+    el.querySelectorAll('.line').forEach((line) => {
+      const probe = document.createElement('span'); probe.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+      line.appendChild(probe); const by = probe.getBoundingClientRect().top; probe.remove();
+      line.querySelectorAll('.ch').forEach((ch) => { const r = ch.getBoundingClientRect(); x.fillText(ch.textContent, r.left, by); minX = Math.min(minX, r.left); maxX = Math.max(maxX, r.right); minY = Math.min(minY, r.top); maxY = Math.max(maxY, r.bottom); });
+    });
+    const gap = Math.max(2.1, fs / 92), out = [];
+    const x0 = Math.max(0, Math.floor(minX - fs * 0.2)), x1 = Math.min(W, Math.ceil(maxX + fs * 0.2)), y0 = Math.max(0, Math.floor(minY - fs * 0.3)), y1 = Math.min(H, Math.ceil(maxY + fs * 0.3));
+    if (x1 <= x0 || y1 <= y0) return null;
+    const img = x.getImageData(x0, y0, x1 - x0, y1 - y0), w = x1 - x0;
+    for (let y = y0 + gap / 2; y < y1; y += gap) for (let xx = x0 + gap / 2; xx < x1; xx += gap) {
+      const px = Math.round(xx + (Math.random() - 0.5) * gap * 0.6), py = Math.round(y + (Math.random() - 0.5) * gap * 0.6);
+      if (px < x0 || px >= x1 || py < y0 || py >= y1) continue;
+      if (img.data[((py - y0) * w + (px - x0)) * 4 + 3] > 140) out.push(px, py);
+    }
+    return { pts: out, gap, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2 };
+  }
   function layoutTargets() {
     if (!ink) return;
     const W = W0(), H = H0(), aspect = W / H, wide = W > 960, narrow = window.matchMedia('(max-width: 720px)').matches;
+    const g = ink.geometry, A = g.attributes.aTarget, R = g.attributes.aRole, sw = g.attributes.aSwirl, nBay = g.userData.nBay;
+    const toView = (px, py) => V(((px / W) * 2 - 1) * tanHalf * aspect * D_INK, (1 - (py / H) * 2) * tanHalf * D_INK, -D_INK);
+    // the name: the Bay's lights take its letters
+    const nm = sampleName(); let nName = 0;
+    if (nm && nm.pts.length) {
+      const n = nm.pts.length / 2, take = Math.min(n, nBay), step = n / take;
+      for (let i = 0; i < take; i++) { const j = Math.floor(i * step) * 2, v = toView(nm.pts[j], nm.pts[j + 1]); A.setXYZ(i, v.x, v.y, v.z); R.setX(i, 1); sw.setZ(i, 0); }
+      nName = take;
+      const sz = nm.gap * 1.75;
+      warm.material.uniforms.uNameSize.value = sz; ink.material.uniforms.uNameSize.value = sz;
+      fogU.uFogC.value.set(nm.cx / W, 1 - nm.cy / H);
+      formedOK = true;
+    } else { fogU.uFogC.value.set(0.5, 0.5); formedOK = false; }
+    // the cloud: same distribution as the page's, in the same place on screen
     const tanF = Math.tan(17 * D2R), halfH = tanF * 7.6, halfW = halfH * aspect;
     const sc = wide ? 1.08 : Math.max(0.55, Math.min(1, aspect * 1.25));
     const px = wide ? halfW * 0.4 : 0, py = wide ? 0.12 : 1.34;
@@ -325,17 +402,17 @@ function run() {
     const gauss = () => { let u = 0, v = 0; while (u === 0) u = Math.random(); while (v === 0) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
     const K = 6, centres = [];
     for (let k = 0; k < K; k++) { const y = 1 - (k + 0.5) * (2 / K), r = Math.sqrt(1 - y * y), th = k * 2.39996; centres.push(V(Math.cos(th) * r, y * 0.85, Math.sin(th) * r).multiplyScalar(1.22)); }
-    const sxy = (D_INK / 7.6) * (tanHalf / tanF), sz = D_INK / 7.6;
-    const a = ink.geometry.attributes.aTarget, sw = ink.geometry.attributes.aSwirl, v = V();
-    for (let i = 0; i < nPts; i++) {
+    const sxy = (D_INK / 7.6) * (tanHalf / tanF), sz = D_INK / 7.6, v = V();
+    const want = narrow ? 4200 : 9000, rest = nPts - nName, keep = Math.min(1, want / Math.max(1, rest));
+    for (let i = nName; i < nPts; i++) {
       v.set(gauss() * 0.64, gauss() * 0.5, gauss() * 0.58).addScaledVector(centres[i % K], 0.3);
       const tw = v.length() * 0.9, c = Math.cos(tw), s = Math.sin(tw);
       v.set(v.x * c - v.z * s, v.y, v.x * s + v.z * c).applyMatrix4(rot).multiplyScalar(sc).add(V(px, py, -7.6));
-      a.setXYZ(i, v.x * sxy, v.y * sxy, v.z * sz);
+      A.setXYZ(i, v.x * sxy, v.y * sxy, v.z * sz);
+      R.setX(i, Math.random() < keep ? 0 : 2);
       sw.setZ(i, 0.022 * sxy);                                        // aSwirl.z: the page's 0.022 drift, at this scale
     }
-    a.needsUpdate = true; sw.needsUpdate = true;
-    ink.material.uniforms.uSel.value = (narrow ? 4200 : 9000) / nPts;
+    A.needsUpdate = true; R.needsUpdate = true; sw.needsUpdate = true;
     ink.material.uniforms.uSize.value = narrow ? 2.6 : 2.4;
     ink.material.uniforms.uDepth.value = 7 * D_INK / 7.6;
   }
@@ -344,19 +421,20 @@ function run() {
   const fg = new THREE.Scene();
   const camS = new THREE.PerspectiveCamera(FOV, W0() / H0(), 0.01, 300);
   const sunLight = new THREE.DirectionalLight(0xfff3e2, 0); fg.add(sunLight, sunLight.target);
-  const moonLight = new THREE.DirectionalLight(0x9db4ff, 0.06); fg.add(moonLight, moonLight.target);
+  const moonLight = new THREE.DirectionalLight(0x9db4ff, 0.08); fg.add(moonLight, moonLight.target);
   const fill = new THREE.HemisphereLight(0x0a0d14, 0x1c2a44, 0.4); fg.add(fill);
   function envScene(up) {
     const env = new THREE.Scene();
     env.add(new THREE.Mesh(new THREE.SphereGeometry(10, 64, 32), new THREE.ShaderMaterial({ side: THREE.BackSide,
-      uniforms: { uUp: { value: up }, uSinDip: { value: Math.sin(-Math.acos(1 / (1 + ALT_A))) }, uMoon: { value: MOON }, uSun: { value: SUN } },
+      uniforms: { uUp: { value: up }, uSinDip: { value: Math.sin(-DIP) }, uMoon: { value: MOON }, uSunAz: { value: dirAE(FA, SUN_AZ, 0) } },
       vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
-      fragmentShader: `uniform vec3 uUp, uMoon, uSun; uniform float uSinDip; varying vec3 vD;
+      fragmentShader: `uniform vec3 uUp, uMoon, uSunAz; uniform float uSinDip; varying vec3 vD;
         void main(){ float e = dot(vD, uUp), h = e - uSinDip;
           vec3 c = vec3(.006, .009, .016) * step(h, 0.) * (1. + 3. * smoothstep(-.4, 0., h));
-          c += vec3(.25, .55, 1.) * .06 * exp(-pow(h * 26., 2.)) + vec3(.3, 1., .45) * .05 * exp(-pow((h - .012) * 140., 2.));
+          float toward = pow(max(dot(normalize(vD - uUp * e), uSunAz), 0.), 4.);
+          c += (vec3(.25, .55, 1.) * .08 + vec3(1., .55, .25) * .5 * toward) * exp(-pow(h * 22., 2.));     // the dawn band on the limb
+          c += vec3(.3, 1., .45) * .05 * exp(-pow((h - .012) * 140., 2.));
           c += vec3(.8, .86, 1.) * 4. * pow(max(dot(vD, uMoon), 0.), 1800.);
-          c += vec3(1., .8, .55) * .08 * pow(max(dot(vD, uSun), 0.), 6.) * step(0., h + .05);
           gl_FragColor = vec4(c, 1.); }` })));
     return env;
   }
@@ -381,7 +459,7 @@ function run() {
   }
   const cells = solarTex(), foil = foilTex();
   const M = {
-    cells: new THREE.MeshPhysicalMaterial({ map: cells, metalness: 0, roughness: 0.55, clearcoat: 1, clearcoatRoughness: 0.07 }),
+    cells: new THREE.MeshPhysicalMaterial({ map: cells, metalness: 0, roughness: 0.62, specularIntensity: 0.35, clearcoat: 0.35, clearcoatRoughness: 0.22 }),
     back: new THREE.MeshStandardMaterial({ color: 0xd8dbe0, metalness: 0.85, roughness: 0.42 }),
     frame: new THREE.MeshStandardMaterial({ color: 0xc4c8cf, metalness: 1, roughness: 0.3 }),
     foil: new THREE.MeshPhysicalMaterial({ color: 0xd9a441, metalness: 1, roughness: 0.45, bumpMap: foil, bumpScale: 2, roughnessMap: foil, clearcoat: 0.3, clearcoatRoughness: 0.3 }),
@@ -419,75 +497,177 @@ function run() {
   const bloom = new UnrealBloomPass(new THREE.Vector2(W0(), H0()), 0.6, 0.45, 0.85); composer.addPass(bloom);
   composer.addPass(new OutputPass());
   const fin = new ShaderPass({
-    uniforms: { tDiffuse: { value: null }, uExpo: { value: 0 }, uFog: { value: 0 }, uTime: { value: 0 } },
+    uniforms: { tDiffuse: { value: null }, uExpo: { value: 0 }, uTime: { value: 0 }, uBlur: { value: 0 }, uPlasma: { value: 0 }, uSun: { value: new THREE.Vector2(-9, -9) }, uSunCol: { value: new THREE.Vector3() }, ...fogU },
     vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
-    fragmentShader: `uniform sampler2D tDiffuse; uniform float uExpo, uFog, uTime; varying vec2 vUv;
+    fragmentShader: `uniform sampler2D tDiffuse; uniform float uExpo, uTime, uBlur, uPlasma; uniform vec2 uSun; uniform vec3 uSunCol; varying vec2 vUv;
+      ${FOG_GLSL}
       float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+      float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h21(i), h21(i + vec2(1., 0.)), f.x), mix(h21(i + vec2(0., 1.)), h21(i + vec2(1.)), f.x), f.y); }
       void main(){
         vec2 c = vUv - .5; float r2 = dot(c, c); vec2 o = c * r2 * .006;
-        vec3 col = vec3(texture2D(tDiffuse, vUv + o).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - o).b);
+        vec3 col;
+        if (uBlur > .01) {                                              // speed: a zoom blur toward the centre
+          col = vec3(0.);
+          for (int i = 0; i < 8; i++) { vec2 uv = .5 + c * (1. - float(i) * uBlur * .0065);
+            col += vec3(texture2D(tDiffuse, uv + o).r, texture2D(tDiffuse, uv).g, texture2D(tDiffuse, uv - o).b); }
+          col /= 8.;
+        } else col = vec3(texture2D(tDiffuse, vUv + o).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - o).b);
+        vec2 a = vec2(uAspect, 1.);
+        if (uSunCol.r + uSunCol.g + uSunCol.b > .002) {                  // the lens: glare, an eight-point star, a streak, ghosts
+          vec2 d = (vUv - uSun) * a; float dist = length(d), ang = atan(d.y, d.x);
+          vec3 s = uSunCol;
+          col += s * (exp(-dist * 7.) * .5 + exp(-dist * 30.) * .9);
+          col += s * (pow(abs(cos(ang * 4.)), 80.) * exp(-dist * 5.) * .26 + pow(abs(cos(ang * 4. + .785)), 120.) * exp(-dist * 8.) * .12);
+          col += s * vec3(.75, .85, 1.) * exp(-abs(d.y) * 190.) * exp(-abs(d.x) * 1.5) * .45;
+          vec2 axis = vec2(.5) - uSun;
+          for (int i = 1; i < 5; i++) { float fi = float(i); vec2 gp = uSun + axis * (fi * .5); float gd = length((vUv - gp) * a), rad = .012 + fi * .011;
+            col += s * mix(vec3(.35, .55, 1.), vec3(1., .62, .32), fract(fi * .37)) * smoothstep(rad, rad * .55, gd) * .045; }
+          col += s * vec3(.6, .8, 1.) * exp(-pow((dist - .24) * 30., 2.)) * .045;
+        }
+        if (uPlasma > .001) {                                           // re-entry: a hot sheath at the edges, streaming outward
+          vec2 q = c * a; float rr = length(q), an = atan(q.y, q.x);
+          float n = vn(vec2(an * 7., rr * 5. - uTime * 9.)) * vn(vec2(an * 19. + 3., rr * 11. - uTime * 14.));
+          float edge = smoothstep(.3, .85, rr) * (.6 + .4 * smoothstep(0., -.5, q.y));
+          col += mix(vec3(1., .5, .18), vec3(1., .3, .16), n) * (n * 1.5 + .12) * edge * uPlasma;
+        }
         col *= mix(1., .7, smoothstep(.08, .5, r2)) * uExpo;
-        col += (h21(vUv * 913. + fract(uTime * 7.)) - .5) * .018 * uExpo * (1. - uFog);
-        col = mix(col, vec3(.9098, .9176, .9333), uFog);        // #E8EAEE, the page
+        float f = fogAt(vUv);
+        col += (h21(vUv * 913. + fract(uTime * 7.)) - .5) * .018 * uExpo * (1. - f);
+        col = mix(col, vec3(.9098, .9176, .9333), f);                 // #E8EAEE, the page
         gl_FragColor = vec4(col, 1.);
       }`,
   });
+  Object.assign(fin.uniforms, fogU);                                  // ShaderPass copies uniforms; share the fog with the points
   composer.addPass(fin);
   const passInk = new RenderPass(inkScene, camE); passInk.clear = false; composer.addPass(passInk);
   composer.addPass(new ShaderPass(CopyShader));
 
+  /* ------------------------------------------------ sound: synthesised here, off unless asked for */
+  const Sound = (() => {
+    let ac = null, master = null, on = false, n = {}, lastChime = 0;
+    let pref = false; try { pref = localStorage.getItem('rn-sound') === '1'; } catch (e) { /* private mode */ }
+    function build() {
+      ac = new (window.AudioContext || window.webkitAudioContext)();
+      master = ac.createGain(); master.gain.value = 0;
+      const comp = ac.createDynamicsCompressor(); master.connect(comp); comp.connect(ac.destination);
+      const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 420; lp.Q.value = 0.4; lp.connect(master);
+      [[55, 0.3, 'sine'], [55.35, 0.22, 'sine'], [82.4, 0.15, 'triangle'], [110.1, 0.035, 'sawtooth']].forEach(([f, g, type]) => { const o = ac.createOscillator(); o.type = type; o.frequency.value = f; const gn = ac.createGain(); gn.gain.value = g; o.connect(gn); gn.connect(lp); o.start(); });
+      const lfo = ac.createOscillator(); lfo.frequency.value = 0.07; const lg = ac.createGain(); lg.gain.value = 160; lfo.connect(lg); lg.connect(lp.frequency); lfo.start();
+      const len = ac.sampleRate * 3, buf = ac.createBuffer(1, len, ac.sampleRate), d = buf.getChannelData(0);
+      let b0 = 0, b1 = 0, b2 = 0; for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; b0 = 0.997 * b0 + w * 0.029; b1 = 0.985 * b1 + w * 0.032; b2 = 0.95 * b2 + w * 0.048; d[i] = (b0 + b1 + b2 + w * 0.02) * 0.5; }
+      const src = ac.createBufferSource(); src.buffer = buf; src.loop = true;
+      const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 300; bp.Q.value = 0.8;
+      const ng = ac.createGain(); ng.gain.value = 0; src.connect(bp); bp.connect(ng); ng.connect(master); src.start();
+      const sh = ac.createGain(); sh.gain.value = 0; sh.connect(master);
+      [659.3, 987.8, 1318.5, 1975.5].forEach((f, i) => { const o = ac.createOscillator(); o.frequency.value = f; o.detune.value = i % 2 ? 4 : -4; const g = ac.createGain(); g.gain.value = 0.05 / (i + 1); o.connect(g); g.connect(sh); o.start(); });
+      n = { bp, ng, sh };
+    }
+    function set(v) {
+      on = v; try { localStorage.setItem('rn-sound', v ? '1' : '0'); } catch (e) { /* ignore */ }
+      if (v && !ac) { try { build(); } catch (e) { on = false; return false; } }
+      if (!ac) return on;
+      if (v) ac.resume();
+      master.gain.setTargetAtTime(v ? 0.55 : 0, ac.currentTime, 0.35);
+      return on;
+    }
+    const SCALE = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.51];
+    function chime(a) {
+      const o = ac.createOscillator(), g = ac.createGain(), now = ac.currentTime;
+      o.frequency.value = SCALE[Math.floor(Math.random() * SCALE.length)];
+      g.gain.setValueAtTime(0, now); g.gain.linearRampToValueAtTime(0.03 * a, now + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, now + 1.6);
+      let out = g; if (ac.createStereoPanner) { const p = ac.createStereoPanner(); p.pan.value = Math.random() * 1.6 - 0.8; g.connect(p); out = p; }
+      o.connect(g); out.connect(master); o.start(now); o.stop(now + 1.7);
+    }
+    function update(ph) {
+      if (!ac || !on) return;
+      const now = ac.currentTime;
+      n.ng.gain.setTargetAtTime(0.05 + ph.rush * 0.55, now, 0.12);
+      n.bp.frequency.setTargetAtTime(260 + ph.rush * 1500, now, 0.15);
+      n.sh.gain.setTargetAtTime(ph.sun * 0.6, now, 0.4);
+      if (ph.embers > 0 && now - lastChime > 0.08 + Math.random() * 0.22) { lastChime = now; chime(ph.embers); }
+    }
+    function end() { if (!ac) return; master.gain.setTargetAtTime(0, ac.currentTime, 0.6); setTimeout(() => ac.close().catch(() => {}), 3000); }
+    return { get on() { return on; }, pref, set, update, end };
+  })();
+
+  // controls: skip and sound together at the bottom left; a cue to scroll at the bottom centre
+  const ctrl = document.createElement('div'); ctrl.className = 'ds-ctrl';
+  ui.skip.parentNode.insertBefore(ctrl, ui.skip); ctrl.appendChild(ui.skip);
+  const soundBtn = document.createElement('button'); soundBtn.type = 'button'; soundBtn.className = 'ds-sound';
+  const paintSound = () => { soundBtn.textContent = Sound.on ? 'Sound on' : 'Sound off'; soundBtn.setAttribute('aria-pressed', String(Sound.on)); };
+  paintSound(); ctrl.appendChild(soundBtn);
+  soundBtn.addEventListener('click', () => { Sound.set(!Sound.on); paintSound(); });
+  if (Sound.pref) { // a remembered choice can only start on a real gesture
+    const wake = () => { if (!Sound.on && !ended) { Sound.set(true); paintSound(); } window.removeEventListener('pointerdown', wake); window.removeEventListener('keydown', wake); };
+    window.addEventListener('pointerdown', wake); window.addEventListener('keydown', wake);
+  }
+  const cue = document.createElement('div'); cue.className = 'ds-cue'; cue.setAttribute('aria-hidden', 'true');
+  cue.innerHTML = `<span>${coarse ? 'Swipe up' : 'Scroll'} to descend</span><i></i>`; hud.appendChild(cue);
+
   /* ------------------------------------------------ choreography */
   const BEATS = [
-    { at: 0.35, place: 'Low Earth orbit', note: 'Fig. 6: two CubeSats holding formation without fuel.' },
-    { at: T.a + 0.1, place: 'The Bay Area, before dawn', note: 'Home.' },
-    { at: T.fog0 + 0.1, place: 'Human scale', note: 'Hi, I’m Rishi.' },
+    { at: 0.4, place: 'Low Earth orbit', note: 'Fig. 6: two CubeSats holding formation without fuel.' },
+    { at: 2.0, place: 'Orbital sunrise', note: 'Both CubeSats turn their panels to the sun.' },
+    { at: T.dive0 + 0.4, place: 'The Bay Area, before dawn', note: 'Home.' },
+    { at: T.morph0 + 1.3, place: 'Human scale', note: 'Hi, I’m Rishi.' },
   ];
-  const restQ = new THREE.Quaternion(), qa = new THREE.Quaternion(), qb = new THREE.Quaternion();
+  const qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), qPar = new THREE.Quaternion(), eP = new THREE.Euler();
   const basis = { r: V(), u: V(), f: V() };
   const at = (x, y, z) => basis.r.clone().multiplyScalar(x).addScaledVector(basis.u, y).addScaledVector(basis.f, z);
-  function placeCamera(t) {
+  const ptr = { x: 0, y: 0, sx: 0, sy: 0 };
+  let amb = 0;                                                         // ambient clock: keeps the world alive while you hold still
+  function placeCamera(t, plasma) {
     const p = camPos(t);
     qa.copy(quatA(p)); qb.copy(quatB(p));
     camE.position.copy(p);
-    camE.quaternion.copy(qa).slerp(qb, ss(band(t, T.a - 0.35, T.b - 0.1)));
+    camE.quaternion.copy(qa).slerp(qb, ss(band(t, T.dive0, T.pitch1)));
+    const parK = 1 - band(t, T.morph0, T.formed - 0.4);
+    const sh = plasma * 0.0028;
+    camE.quaternion.multiply(qPar.setFromEuler(eP.set(-ptr.sy * 0.02 * parK + sh * Math.sin(amb * 47.1), -ptr.sx * 0.032 * parK + sh * Math.sin(amb * 61.7 + 1.3), sh * 0.6 * Math.sin(amb * 39.3))));
     camE.updateMatrixWorld();
     // the formation's frame follows the orbit until the camera leaves it
-    const pr = camPos(Math.min(t, T.a - 0.35)); restQ.copy(quatA(pr));
-    const m = tmpM.makeRotationFromQuaternion(restQ);
+    const m = tmpM.makeRotationFromQuaternion(quatA(camPos(Math.min(t, T.dive0 - 0.2))));
     basis.r.setFromMatrixColumn(m, 0); basis.u.setFromMatrixColumn(m, 1); basis.f.setFromMatrixColumn(m, 2).negate();
     return (p.length() - 1) * RKM * 1000;
   }
-  const ATT = (() => { const o = { n: [0.75, 0.4, 0.5], a: [0, 0.4, -0.8], m: [0.65, 0.5, 0.6], b: [-0.25, 0.45, -0.8] }; const q = /[?&]descent-t=/.test(location.search) && /[?&]att=([-\d.,]+)/.exec(location.search); if (q) { const v = q[1].split(',').map(Number); if (v.length >= 6) { o.n = v.slice(0, 3); o.a = v.slice(3, 6); } if (v.length >= 12) { o.m = v.slice(6, 9); o.b = v.slice(9, 12); } } return o; })();   // attitudes in the formation frame [right, up, back]; overridable in tests
-  const qAtt = new THREE.Quaternion(), qSpin = new THREE.Quaternion(), eul = new THREE.Euler();
+  const qSpin = new THREE.Quaternion(), eul = new THREE.Euler();
+  const sunCol = V(), sunState = { vis: 0, h: 0 };
+  function sunLightAt(P) { // how much of the sun clears the limb, and its colour through the air it grazes
+    const b = P.dot(SUN), dmin = b < 0 ? Math.sqrt(Math.max(P.lengthSq() - b * b, 0)) : 9, h = dmin - 1;
+    const vis = sstep(h, -0.00025, 0.0011), hh = Math.max(h, 0);
+    const tR = 3.4 * Math.exp(-hh / 0.0055), tM = 1.1 * Math.exp(-hh / 0.0018);
+    sunCol.set(Math.exp(-(0.17 * tR + tM)), Math.exp(-(0.42 * tR + tM)), Math.exp(-(1.0 * tR + tM)));
+    sunState.vis = vis; sunState.h = h;
+    return vis;
+  }
   function placeSats(t) {
     camS.quaternion.copy(camE.quaternion);
     // leaving: the camera drops toward Earth and the formation slides up and out of frame
-    const away = Math.pow(band(t, T.a - 0.5, T.a + 1.2), 2);
+    const away = Math.pow(band(t, T.dive0 + 0.05, T.dive0 + 1.3), 2);
     const up = local(camE.position).U;
-    camS.position.copy(up).multiplyScalar(-away * 14).addScaledVector(basis.f, away * 4);
+    camS.position.copy(up).multiplyScalar(-away * 14).addScaledVector(basis.f, away * 4)
+      .addScaledVector(basis.r, ptr.sx * 0.06).addScaledVector(basis.u, -ptr.sy * 0.045);      // parallax: the satellites are near, the Earth is not
     // relative motion about the leader: the 2:1 ellipse of Clohessy-Wiltshire, sped up
-    const n = 0.55, A = 0.035, ph = t * n + 0.6;
-    follower.position.copy(at(-0.33, -0.19, 1.72)).addScaledVector(up, A * Math.cos(ph)).addScaledVector(basis.f, -2 * A * Math.sin(ph));
-    leader.position.copy(at(0.42, 0.02, 5.2));
-    // attitude: cells turned toward the sun (behind the camera), long axis across the frame,
-    // with a slow residual wobble that sweeps glints across the cells
-    // attitude, set in the formation's frame for a three-quarter view: cells up and turned toward the
-    // camera, long axis across the frame; a slow residual wobble sweeps sheen across the cells
-    const bk = basis.f.clone().negate();
-    const orient = (q, nrm, ax, wob) => {
-      nrm.normalize(); ax.addScaledVector(nrm, -ax.dot(nrm)).normalize();
-      q.setFromRotationMatrix(tmpM.makeBasis(V().crossVectors(nrm, ax), nrm, ax)).multiply(qSpin.setFromEuler(wob));
+    const A = 0.03, ph = amb * 0.5 + 0.6;
+    follower.position.copy(portrait ? at(-0.2, 0.22, 2.7) : at(-0.46, 0.15, 2.25)).addScaledVector(up, A * Math.cos(ph)).addScaledVector(basis.f, -2 * A * Math.sin(ph));
+    leader.position.copy(portrait ? at(0.22, 0.42, 6.2) : at(0.36, 0.27, 5.4));
+    // attitude: panels start toward the camera; at sunrise they slew to face the sun. Halfway round, the
+    // panel bisects the sun and the lens, and the sun's reflection sweeps across the cells.
+    const orient = (obj, s, axHint, wob) => {
+      const toCam = camS.position.clone().sub(obj.position).normalize();
+      const n = slerpDir(toCam.clone().addScaledVector(up, 0.12).normalize(), SUN, s);
+      const ax = axHint.addScaledVector(n, -axHint.dot(n)).normalize();
+      obj.quaternion.setFromRotationMatrix(tmpM.makeBasis(V().crossVectors(n, ax), n, ax)).multiply(qSpin.setFromEuler(wob));
     };
-    const fr = (v) => basis.r.clone().multiplyScalar(v[0]).addScaledVector(basis.u, v[1]).addScaledVector(bk, v[2]);
-    orient(follower.quaternion, fr(ATT.n), fr(ATT.a), eul.set(Math.sin(t * 0.5) * 0.05, Math.sin(t * 0.33) * 0.08, Math.sin(t * 0.42 + 0.4) * 0.1));
-    orient(leader.quaternion, fr(ATT.m), fr(ATT.b), eul.set(-0.05, Math.sin(t * 0.3) * 0.06, Math.sin(t * 0.37) * 0.1));
-    fg.visible = t < T.a + 1.3;
-    // the sun as seen from orbit: clear of the Earth, so the satellites are lit while the ground is dark
-    const P = camE.position, b = P.dot(SUN), dmin = b < 0 ? Math.sqrt(Math.max(P.lengthSq() - b * b, 0)) : 2;
-    const vis = THREE.MathUtils.smoothstep(dmin, 1.0, 1.012);
+    orient(follower, ss(band(t, T.slew0, T.slew1)), basis.r.clone().multiplyScalar(0.8).addScaledVector(basis.f, 0.55).addScaledVector(basis.u, 0.25),
+      eul.set(Math.sin(amb * 0.5) * 0.03, Math.sin(amb * 0.33) * 0.05, Math.sin(amb * 0.42 + 0.4) * 0.06));
+    orient(leader, ss(band(t, T.slew0 + 0.3, T.slew1 + 0.3)), basis.r.clone().multiplyScalar(-0.6).addScaledVector(basis.f, 0.7),
+      eul.set(-0.04, Math.sin(amb * 0.3) * 0.04, Math.sin(amb * 0.37) * 0.06));
+    fg.visible = t < T.dive0 + 1.4;
+    const vis = sunLightAt(camE.position);
     sunLight.position.copy(SUN).multiplyScalar(5); sunLight.target.position.set(0, 0, 0);
-    sunLight.intensity = 2.6 * vis;
-    sunLight.color.setRGB(1, lerp(0.62, 0.95, vis), lerp(0.4, 0.88, vis));
+    sunLight.intensity = 2.4 * vis;
+    sunLight.color.setRGB(sunCol.x, sunCol.y, sunCol.z);
     moonLight.position.copy(MOON).multiplyScalar(5);
     fill.position.copy(up);
   }
@@ -509,25 +689,40 @@ function run() {
   }
   const sup = (n) => String(n).replace(/\d/g, (d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]);
 
-  let skipping = false, skipAt = 0;
+  let skipping = false, skipAt = 0, rate = 0;
+  const v3 = V();
   function render(time) {
-    const alt = placeCamera(time);
+    sunAt(time);
+    const plasma = Math.pow(Math.sin(Math.PI * band(time, 5.2, 7.3)), 1.5) * clamp(0.55 + rate * 0.45, 0.4, 1.6) * 0.55;
+    const alt = placeCamera(time, plasma);
     placeSats(time);
     const inside = camE.position.length() < R_ATM * 0.9995;
     atmoOut.visible = !inside; atmoIn.visible = inside;
+    // the sun: a disc out past the atmosphere, and the lens's response to it
+    sunDisc.position.copy(camE.position).addScaledVector(SUN, 30); sunDisc.quaternion.copy(camE.quaternion);
+    sunDisc.scale.setScalar(30 * Math.tan(0.55 * D2R) * 2);
+    sunDisc.material.uniforms.uCol.value.setRGB(sunCol.x, sunCol.y, sunCol.z).multiplyScalar(sunState.vis);
+    v3.copy(sunDisc.position).project(camE);
+    const onScreen = v3.z < 1 ? sstep(1.25 - Math.max(Math.abs(v3.x), Math.abs(v3.y)), 0, 0.3) : 0;
+    const flare = sunState.vis * onScreen * (1 - band(time, T.dive0 + 0.2, T.dive0 + 1.4));
+    fin.uniforms.uSun.value.set(v3.x * 0.5 + 0.5, v3.y * 0.5 + 0.5);
+    fin.uniforms.uSunCol.value.set(sunCol.x, sunCol.y * 0.97, sunCol.z * 0.92).multiplyScalar(flare);
     const close = band(alt, 400e3, 120e3);
     earthMat.uniforms.uLightsGain.value = lerp(1.1, 0.14, close) * (1 - band(time, T.morph0, T.morph0 + 1.2));   // the lights leave the ground
-    stars.material.uniforms.uVis.value = 1 - 0.5 * close;
-    morphU.uMorph.value = band(time, T.morph0, T.morph1);
-    morphU.uTime.value = time;
-    let fog = eio(band(time, T.fog0, T.fog1));
-    if (ink) { ink.material.uniforms.uInk.value = THREE.MathUtils.smoothstep(fog, 0.3, 0.9); warm.material.uniforms.uFade.value = 1 - THREE.MathUtils.smoothstep(fog, 0.15, 0.55); }
+    stars.material.uniforms.uVis.value = (1 - 0.5 * close) * (1 - 0.5 * flare);
+    stars.material.uniforms.uTime.value = amb;
+    morphU.uMorph.value = band(time, T.morph0, T.formed);
+    morphU.uTime.value = amb;
+    let fog = eio(band(time, T.dawn0, T.dawn1));
     if (skipping) fog = Math.max(fog, eo(clamp((performance.now() - skipAt) / 380)));
-    fin.uniforms.uFog.value = fog;
-    fin.uniforms.uExpo.value = eo(band(time, 0, 1.4));
-    fin.uniforms.uTime.value = time;
-    bloom.strength = 0.6 * (1 - band(time, T.fog0, T.fog0 + 0.8));
+    fogU.uFog.value = fog;
+    fin.uniforms.uExpo.value = eo(band(time, 0, 1.6));
+    fin.uniforms.uTime.value = amb;
+    fin.uniforms.uBlur.value = Math.pow(Math.sin(Math.PI * band(time, 4.4, 7.6)), 2) * clamp(0.4 + rate * 0.6, 0.3, 2.2);
+    fin.uniforms.uPlasma.value = plasma;
+    bloom.strength = 0.6 * (1 - band(time, T.dawn0, T.dawn0 + 0.8)) + 0.12 * band(time, T.morph0 + 1, T.formed) * (1 - band(time, T.dawn0, T.dawn0 + 0.8));
     composer.render();
+    Sound.update({ rush: plasma * 0.8 + fin.uniforms.uBlur.value * 0.3, sun: flare, embers: band(time, T.morph0 + 0.2, T.morph0 + 0.6) * (1 - band(time, T.formed, T.formed + 0.3)) });
     return { alt, fog };
   }
 
@@ -535,34 +730,79 @@ function run() {
     const w = W0(), h = H0();
     renderer.setSize(w, h, false); composer.setSize(w, h);
     [camE, camS].forEach((c) => { c.aspect = w / h; c.updateProjectionMatrix(); });
+    fogU.uAspect.value = w / h;
     layoutTargets();
   }
   window.addEventListener('resize', resize);
 
-  const FREEZE = (() => { const m = /[?&]descent-t=([\d.]+)/.exec(location.search); return m ? parseFloat(m[1]) : null; })(); // testing: hold one moment
-  let t = (() => { const m = /[?&]descent-from=([\d.]+)/.exec(location.search); return m ? parseFloat(m[1]) : 0; })();   // testing: start partway in
-  let last = 0, raf = 0, beat = -1, ended = false, started = false, held = 0;
+  /* ------------------------------------------------ steering: scroll is the throttle */
+  const FROM = (() => { const m = /[?&]descent-from=([\d.]+)/.exec(QS); return m ? parseFloat(m[1]) : 0; })();   // testing: start partway in
+  let t = FREEZE !== null ? FREEZE : FROM, target = t, last = 0, raf = 0, beat = -1, ended = false, started = false, held = 0;
+  let lastInput = -1e9, heldAt = null, touched = false;
+  const IDLE = 2300;
+  function nudge(sec) {
+    if (ended || !started || FREEZE !== null) return;
+    lastInput = performance.now();
+    if (!touched) { touched = true; cue.classList.remove('on'); }
+    const floor = t >= T.hold - 0.05 ? T.hold : 0;
+    target = clamp(Math.max(target, sec > 0 ? t : -Infinity) + sec, Math.min(floor, target), T.end + 0.3);
+  }
+  const onWheel = (e) => { const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? H0() : 1; nudge(e.deltaY * k * 0.0032); };
+  let ty = null;
+  const onTouchStart = (e) => { ty = e.touches[0].clientY; };
+  const onTouchMove = (e) => { if (ty === null) return; const y = e.touches[0].clientY; nudge((ty - y) * 0.011); ty = y; e.preventDefault(); };
+  const onKey = (e) => {
+    if (['Escape', 'End'].includes(e.key)) return skip();
+    if ((e.target === ui.skip || e.target === soundBtn) && [' ', 'Enter'].includes(e.key)) return;   // those keys press the button
+    if (['ArrowDown', ' ', 'PageDown', 'Enter'].includes(e.key)) { e.preventDefault(); nudge(1.4); }
+    else if (['ArrowUp', 'PageUp'].includes(e.key)) { e.preventDefault(); nudge(-1.4); }
+  };
+  const onPointer = (e) => { if (e.pointerType !== 'mouse') return; ptr.x = (e.clientX / W0()) * 2 - 1; ptr.y = (e.clientY / H0()) * 2 - 1; };
+  window.addEventListener('wheel', onWheel, { passive: true });
+  root.addEventListener('touchstart', onTouchStart, { passive: true });
+  root.addEventListener('touchmove', onTouchMove, { passive: false });
+  window.addEventListener('keydown', onKey);
+  window.addEventListener('pointermove', onPointer, { passive: true });
+
   function frame(now) {
     const dt = Math.min(1 / 30, Math.max(0, (now - last) / 1000)); last = now;   // a stall slows the film; it never skips ahead
-    t = FREEZE !== null ? FREEZE : t + dt;
+    amb += dt;
+    let prev = t;
+    if (FREEZE !== null) t = FREEZE;
+    else {
+      // the opening plays by itself up to the hold; past it, scroll steers, and stillness lets it carry on
+      if (t < T.hold - 0.02 && target < T.hold) target = Math.min(T.hold, target + dt);
+      else {
+        if (heldAt === null) heldAt = now;
+        if (now - Math.max(lastInput, heldAt) > IDLE) target = Math.min(T.end + 0.3, target + dt);
+        if (!touched && now - heldAt > 350) cue.classList.add('on');
+      }
+      t += clamp((target - t) * (1 - Math.exp(-dt * 5.5)), -4 * dt, 4 * dt);   // never faster than 4x: a hard fling still reads as a dive
+      if (Math.abs(target - t) < 1e-4) t = target;
+    }
+    rate = lerp(rate, dt > 0 ? Math.abs(t - prev) / dt : 0, 0.15);
+    ptr.sx += (ptr.x - ptr.sx) * (1 - Math.exp(-dt * 2.6)); ptr.sy += (ptr.y - ptr.sy) * (1 - Math.exp(-dt * 2.6));
     const { alt, fog } = render(t);
     if (!skipping) {
       const b = BEATS.reduce((k, x, i) => (t >= x.at ? i : k), -1);
       if (b !== beat && b >= 0) { beat = b; decode(ui.place, BEATS[b].place); decode(ui.note, BEATS[b].note, 700); }
-      const shown = t < T.morph0 + 0.3 ? alt : Math.exp(lerp(Math.log(alt), Math.log(1.7), eio(band(t, T.morph0 + 0.3, T.fog1))));
+      const shown = t < T.morph0 + 0.4 ? alt : Math.exp(lerp(Math.log(alt), Math.log(1.7), eio(band(t, T.morph0 + 0.4, T.formed))));
       ui.alt.textContent = fmtAlt(shown);
       const z = Math.log10(Math.max(shown, 1));
       if (window.ScaleNav) window.ScaleNav.setZ(z, `10${sup(Math.max(0, Math.round(z)))} m`);
       const light = fog > 0.55; root.classList.toggle('light', light);
       const sn = document.getElementById('scale'); if (sn) sn.classList.toggle('light', light);
+      if (t > T.hold + 0.6 && cue.classList.contains('on')) cue.classList.remove('on');
+      root.classList.toggle('named', t > T.morph0 + 1.4);               // the big name is forming: the small chrome steps back
     }
-    if (FREEZE === null && (t >= T.end || (skipping && performance.now() - skipAt > 420))) return finish();
+    if (FREEZE === null && (t >= T.end - 0.002 || (skipping && performance.now() - skipAt > 420))) return finish();
     if (FREEZE !== null && ++held > 2) { window.__dsHeld = true; return; }   // testing: a still needs only a couple of frames
     raf = requestAnimationFrame(frame);
   }
 
-  // Everything heavy happens behind black: programs compile, textures upload, every pass draws once.
+  // Everything heavy happens while the loader is still up: programs compile, textures upload, every pass draws once.
   async function prepare() {
+    try { if (document.fonts && document.fonts.ready) await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 2500))]); } catch (e) { /* fonts are optional here */ }
     buildLights();
     const sky = envScene(local(camPos(1)).U);
     fg.environment = pmrem.fromScene(sky, 0.015).texture;
@@ -571,17 +811,17 @@ function run() {
     atmoIn.visible = atmoOut.visible = true; fg.visible = true;
     if (renderer.compileAsync && renderer.extensions.has('KHR_parallel_shader_compile')) { await renderer.compileAsync(bg, camE); await renderer.compileAsync(fg, camS); await renderer.compileAsync(inkScene, camE); }
     else { renderer.compile(bg, camE); renderer.compile(fg, camS); renderer.compile(inkScene, camE); }
-    for (const tt of [0, 3, 5.5, 8.6]) render(tt);
-    render(0);
+    for (const tt of [0, 2.6, 5.8, 8.4, 10.4]) render(tt);
+    render(t);
   }
-  // Order matters for a clean opening: the heavy work runs while the loader is still up (nothing on
-  // screen is animating then), and only afterwards does the page fade to black and the film begin.
+  // The heavy work runs while nothing on screen is animating. Then the loading line stretches across
+  // the screen as the page goes dark, and the Earth fades up underneath with its limb on that line.
   function start() {
     if (started || ended) return; started = true;
     setTimeout(() => {
-      prepare().then(() => {
+      prepare().then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))).then(() => {   // let the GPU drain first
         if (ended) return;
-        ui.bar.style.transform = 'scaleX(1)';
+        progress(1);
         setTimeout(() => {
           if (ended) return;
           root.classList.add('dark');
@@ -590,8 +830,8 @@ function run() {
             root.classList.add('ready'); html.classList.add('ds-live');
             decode(ui.name, 'Rishi Nalem', 600); setTimeout(() => decode(ui.sub, 'Research from orbit to atoms', 700), 180);
             last = performance.now(); raf = requestAnimationFrame(frame);
-          }, 520);
-        }, 220);
+          }, 640);
+        }, 240);
       }).catch((e) => { console.warn('descent', e); finish(); });
     }, 60);
   }
@@ -605,22 +845,21 @@ function run() {
 
   function skip() { if (ended || skipping) return; skipping = true; skipAt = performance.now(); if (!raf) finish(); }
   ui.skip.addEventListener('click', skip);
-  window.addEventListener('wheel', skip, { passive: true, once: true });
-  window.addEventListener('touchmove', skip, { passive: true, once: true });
-  const onKey = (e) => { if (['Escape', ' ', 'Enter', 'ArrowDown', 'PageDown', 'End'].includes(e.key) && document.activeElement !== ui.skip) skip(); };
-  window.addEventListener('keydown', onKey);
 
   function finish() {
     if (ended) return; ended = true;
     cancelAnimationFrame(raf);
-    try { if (started) { fin.uniforms.uFog.value = 1; composer.render(); } } catch (e) { /* the page takes over regardless */ }
-    window.removeEventListener('keydown', onKey); window.removeEventListener('resize', resize);
+    const formed = formedOK && !skipping && t >= T.formed;
+    try { if (started) { fogU.uFog.value = 1; composer.render(); } } catch (e) { /* the page takes over regardless */ }
+    window.removeEventListener('keydown', onKey); window.removeEventListener('resize', resize); window.removeEventListener('wheel', onWheel);
+    window.removeEventListener('pointermove', onPointer);
+    Sound.end();
     window.scrollTo(0, 0);
     root.classList.add('ds-end');                                  // the overlay stays up, opaque, while the page wakes underneath
     html.classList.remove('descent', 'ds-live');
     const sn = document.getElementById('scale'); if (sn) sn.classList.remove('light');
     if (window.ScaleNav) window.ScaleNav.intro(false);
-    window.dispatchEvent(new Event('descent:done'));
+    window.dispatchEvent(new CustomEvent('descent:done', { detail: { formed } }));
     // give the page a few frames to lay out and draw its first points before the overlay fades
     requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('ds-out'))));
     setTimeout(() => {

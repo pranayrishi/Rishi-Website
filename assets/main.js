@@ -124,7 +124,9 @@ const BUILDS = [
   const nameChars = splitLetters(nameEl);
   nameEl.classList.add('split');
   const startName = () => revealLetters(nameEl, nameChars, 380, 70, () => html.classList.remove('intro'));
-  if (html.classList.contains('descent')) window.addEventListener('descent:done', startName, { once: true });
+  // if the opening ended by assembling the name out of light, the heading is already in place: just show it
+  const afterDescent = (e) => { if (e.detail && e.detail.formed) setTimeout(() => html.classList.remove('intro'), 260); else startName(); };
+  if (html.classList.contains('descent')) window.addEventListener('descent:done', afterDescent, { once: true });
   else if (html.classList.contains('intro')) startName();
   function replayName() { if (reduce) return; window.scrollTo({ top: 0, behavior: 'smooth' }); setTimeout(() => revealLetters(nameEl, nameChars, 200, 70), 500); }
 
