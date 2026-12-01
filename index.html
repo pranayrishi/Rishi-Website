@@ -18,12 +18,21 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,300..700;1,6..72,300..700&amp;family=Schibsted+Grotesk:wght@400..800&amp;display=swap">
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }</script>
 <script>
   (function () {
     var d = document.documentElement;
     d.classList.add('js');
-    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      d.classList.add('intro');
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    d.classList.add('intro');
+    var gl = false;
+    try { var c = document.createElement('canvas'); gl = !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) {}
+    var play = gl && !location.hash && !/[?&]nointro\b/.test(location.search);
+    if (play) {
+      d.classList.add('descent');
+      // if the opening sequence never starts (slow network, blocked script), get out of the way
+      setTimeout(function () { if (!window.__descentStarted) { window.__descentAborted = true; d.classList.remove('descent'); window.dispatchEvent(new Event('descent:done')); } }, 9000);
+    } else {
       setTimeout(function () { d.classList.remove('intro'); }, 3200);
     }
   })();
@@ -31,6 +40,16 @@
 <link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
+<div class="ds" id="descent">
+  <canvas class="ds-gl" aria-hidden="true"></canvas>
+  <div class="ds-hud" aria-hidden="true">
+    <div class="ds-tl"><p class="ds-name">Rishi Nalem</p><p class="ds-sub">Research from orbit to atoms</p></div>
+    <div class="ds-tr"><p class="ds-place"></p><p class="ds-note"></p></div>
+    <div class="ds-alt"><span>Altitude</span><b>&nbsp;</b></div>
+    <div class="ds-load"><span class="ds-load-bar"><i></i></span><span class="ds-load-t">Loading the descent</span></div>
+  </div>
+  <button type="button" class="ds-skip">Skip intro</button>
+</div>
 <a class="skip" href="#research">Skip to research</a>
 <canvas id="field" aria-hidden="true"></canvas>
 <canvas id="probe" aria-hidden="true"></canvas>
@@ -525,6 +544,35 @@
   <section class="section wrap" id="projects" data-nav="projects" style="padding-top:clamp(40px,5vw,96px)">
     <h2 class="mask-h">Projects</h2>
     <p class="lead">Built over hackathon weekends and long summers, from voice games to robot arms.</p>
+    <div class="lensreel" id="wayfinder">
+      <div class="lr-copy">
+        <p class="lr-k">LA Hacks 2025</p>
+        <h3 class="lr-h">WayFinder AI, worn</h3>
+        <p class="lr-p">We built WayFinder AI as lenses for Snap Spectacles, so the help appears in front of you instead of on a phone. Every clip here was recorded through the glasses during the hackathon.</p>
+      </div>
+      <ol class="lr-tabs" role="tablist" aria-label="WayFinder AI lenses">
+        <li><button type="button" role="tab" aria-selected="true" aria-controls="lr-view" data-i="0"><span class="lr-n">AI Assistant</span><span class="lr-d">Frame what you’re looking at and it describes it.</span><span class="lr-bar"><i></i></span></button></li>
+        <li><button type="button" role="tab" aria-selected="false" aria-controls="lr-view" data-i="1" tabindex="-1"><span class="lr-n">Outdoor Navigation</span><span class="lr-d">A compass and a map that float where you look.</span><span class="lr-bar"><i></i></span></button></li>
+        <li><button type="button" role="tab" aria-selected="false" aria-controls="lr-view" data-i="2" tabindex="-1"><span class="lr-n">Path Pioneer</span><span class="lr-d">A path laid into the room, with a start to walk to.</span><span class="lr-bar"><i></i></span></button></li>
+      </ol>
+      <div class="lr-view" id="lr-view" role="tabpanel" aria-label="Recorded through the glasses">
+        <div class="lr-screen">
+          <video class="lr-vid" muted playsinline preload="none" poster="assets/vid/lens-assistant.jpg" aria-label="AI Assistant lens, recorded through the glasses"></video>
+          <span class="lr-lid top" aria-hidden="true"></span><span class="lr-lid bot" aria-hidden="true"></span>
+          <div class="lr-hud" aria-hidden="true">
+            <span class="lr-rec"><i></i>Rec <b class="lr-tc">00:00.0</b></span>
+            <span class="lr-name">AI Assistant</span>
+            <span class="lr-c tl"></span><span class="lr-c tr"></span><span class="lr-c bl"></span><span class="lr-c br"></span>
+          </div>
+          <p class="lr-cap" aria-live="polite"><span>Look at something</span></p>
+          <button type="button" class="lr-play" aria-label="Play the clips">Play</button>
+        </div>
+      </div>
+      <figure class="lr-phone">
+        <video class="lr-pv" muted playsinline loop preload="none" poster="assets/vid/glasses-phone.jpg" aria-label="The glasses held up in front of the laptop, with a menu floating over the arena"></video>
+        <figcaption>The glasses in hand, with the lens being built on the laptop behind them.</figcaption>
+      </figure>
+    </div>
     <p class="subhead">Hackathons <span>Built in a weekend</span></p>
     <div>
       <article class="project">
@@ -548,6 +596,7 @@
         <div class="p-body">
           <p>Helps you decide where to go and what to do, whether it’s a slow Sunday at home or your first afternoon in a country where you don’t speak the language.</p>
           <p class="p-stack">Recommendations, location context, conversational planning</p>
+          <p class="p-watch"><a href="#wayfinder">Watch it through the glasses</a></p>
         </div>
         <svg class="p-fig" viewBox="0 0 240 132" fill="none" stroke-width="1.4" aria-hidden="true">
           <g class="softf" stroke="none"><circle cx="22" cy="24" r="2.6"/><circle cx="64" cy="14" r="2.6"/><circle cx="106" cy="30" r="2.6"/><circle cx="182" cy="18" r="2.6"/><circle cx="222" cy="40" r="2.6"/><circle cx="16" cy="78" r="2.6"/><circle cx="92" cy="96" r="2.6"/><circle cx="142" cy="62" r="2.6"/><circle cx="206" cy="92" r="2.6"/><circle cx="54" cy="118" r="2.6"/><circle cx="168" cy="120" r="2.6"/><circle cx="226" cy="122" r="2.6"/></g>
@@ -795,7 +844,10 @@
 <script src="assets/offline.js"></script>
 <script src="assets/badge.js"></script>
 <script src="assets/night.js"></script>
+<script src="assets/lensreel.js"></script>
+<script src="assets/scale.js"></script>
 <script type="module" src="assets/fig6.js"></script>
 <script type="module" src="assets/field.js"></script>
+<script type="module" src="assets/descent.js"></script>
 </body>
 </html>

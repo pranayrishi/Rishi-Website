@@ -248,8 +248,10 @@ function init() {
     pctx.fillText(`${n} nearest neighbours`, mx + 14, my - 14);
   }
 
+  const rootEl = document.documentElement;
   function frame() {
     requestAnimationFrame(frame);
+    if (rootEl.classList.contains('descent')) { clock.getDelta(); return; } // the opening sequence has the GPU
     const dt = Math.min(clock.getDelta(), 0.05);
     const fadeBack = F.fadeIn;
     const halfH0 = Math.tan(THREE.MathUtils.degToRad(17)) * camera.position.z;

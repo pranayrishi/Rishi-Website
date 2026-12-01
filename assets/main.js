@@ -123,7 +123,9 @@ const BUILDS = [
   const nameEl = $('#name');
   const nameChars = splitLetters(nameEl);
   nameEl.classList.add('split');
-  if (html.classList.contains('intro')) revealLetters(nameEl, nameChars, 380, 70, () => html.classList.remove('intro'));
+  const startName = () => revealLetters(nameEl, nameChars, 380, 70, () => html.classList.remove('intro'));
+  if (html.classList.contains('descent')) window.addEventListener('descent:done', startName, { once: true });
+  else if (html.classList.contains('intro')) startName();
   function replayName() { if (reduce) return; window.scrollTo({ top: 0, behavior: 'smooth' }); setTimeout(() => revealLetters(nameEl, nameChars, 200, 70), 500); }
 
   if (!reduce && 'IntersectionObserver' in window) {
@@ -410,6 +412,7 @@ const BUILDS = [
     { group: 'Go to', label: 'Building: SattvaAI and Nalem Study Circle', hint: 'Section', run: go('#building'), keys: 'startup nonprofit' },
     { group: 'Go to', label: 'Projects', hint: 'Section', run: go('#projects'), keys: 'hackathon memorymesh wayfinder speakscribe' },
     { group: 'Go to', label: 'Honors and education', hint: 'Section', run: go('#honors'), keys: 'awards math competitions hackathons' },
+    { group: 'Go to', label: 'WayFinder AI, through the glasses', hint: 'LA Hacks', run: go('#wayfinder'), keys: 'spectacles ar glasses lens video la hacks wayfinder vr' },
     { group: 'Go to', label: 'Viking Hacks winner badge', hint: 'Honors', run: go('#hack-stage'), keys: 'hackathon badge lanyard sfbu award win' },
     { group: 'Go to', label: 'Path, 2018 to 2027', hint: 'Section', run: go('#path'), keys: 'timeline history teaching industry skills' },
     { group: 'Go to', label: 'Offline', hint: 'Snowboarding', run: go('#offline'), keys: 'snow snowboard hobby personal fun off the clock' },
@@ -417,6 +420,7 @@ const BUILDS = [
     { group: 'Actions', label: 'Copy email address', hint: EMAIL, run: copyEmail },
     { group: 'Actions', label: 'Try your own sentence in the decoder', hint: 'Fig. 4', run: () => { go('#decoder')(); setTimeout(() => sentence.focus({ preventScroll: true }), reduce ? 0 : 700); }, keys: 'type masked' },
     { group: 'Actions', label: 'Replay the name reveal', hint: 'Top', run: replayName },
+    { group: 'Actions', label: 'Replay the descent from orbit', hint: 'Intro', run: () => { location.href = location.pathname; }, keys: 'intro orbit earth powers of ten replay' },
     ...BUILDS.map((b, i) => ({ group: 'Earlier builds', label: b.title, hint: b.year, run: () => { go('#archive')(); setTimeout(() => openDrawer(i), reduce ? 0 : 500); }, keys: b.stack })),
     ...LINKS.filter((l) => l.href).map((l) => ({ group: 'Links', label: l.label, hint: new URL(l.href).hostname.replace('www.', ''), href: l.href })),
     { group: 'Links', label: 'CubeSat paper (DOI)', hint: 'doi.org', href: 'https://doi.org/10.5281/zenodo.23369472' },
